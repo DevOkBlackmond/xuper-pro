@@ -1,13 +1,13 @@
 {
   "id": "xuper-pro",
   "name": "XuperPro",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
   "hosts": [
-    "oogoy.f30c96w8.com",
-    "osuhk.m3x8o50te.com",
+    "fuxok.nguvmqhpk.com",
+    "mptec.dhkrxuzcy.com",
     "api.themoviedb.org",
     "image.tmdb.org"
   ],
@@ -442,9 +442,13 @@
   },
   "secrets": {
     "magisKey": {
-      "seal": "kino-sealed:v1:WyqTU8dgjulDQIQ48lQWAFp6TMy6qHev_IACkY7mSWMb5sPjny4nHnuHVKUMY7NVGV617DeS3NxsgjftEouDk5h1Cl3utbCcTH9KgkxjyKtFWP_6XG58eP97ankCU-PqOmNf4-Pw5LkxK09c",
+      "seal": "kino-sealed:v1:S9lZSqer_GVfgVsJ-u69qTsNctn6SuGeu8HCfJO_X1_BcRCKLiLm6eWpcsf66NOoBzh60_7TEg7ZCHLcxEcXm9UdAEZZNQcUrAJnuqxpQAgnUfwJrHLoR6JYt37sFv-plZBkAIYb0k9xQTjS",
       "use": "cipher-key",
       "encoding": "hex"
     }
+  },
+  "signature": {
+    "authorKey": "132afbe72c5df35594742dd7f422d108f8c7dfedbb9045e4ff310cabaa6d967f",
+    "value": "2d46f908e5fb52d8175ca4f344c4b6796ff0d7e8a609de139b6de27d55a5382f986a475d2301dddd9daead2ebf4a325c40381627d334dceed53fdfe1a8c0fc08"
   }
 }

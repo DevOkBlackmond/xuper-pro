@@ -1,4 +1,4 @@
-/*! XuperPro 1.0.1 – plugin paralelo API 9. Base: XuperPlugin 2.7.4 (portal Xuper). Contenido ampliado desde Wiwy 4.34 (deportes/EPG, catch-up, inicio getHome). Véase NOTICE. */
+/*! XuperPro 1.1.1 – API 9. Base de portal Mi Hogar TV 2.0 / 4.35.1. Véase NOTICE. */
 var toHex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
 var HEX_CHUNK = 65536;
 var NOT_LOWER_HEX = /[^0-9a-f]/;
@@ -40,7 +40,24 @@ function wireText(kino2, h) {
 }
 function makeCrypto(kino2, { onDecode = null } = {}) {
   const fail = (what) => kino2.error("unavailable", "el portal no se pudo " + what);
+  let clientSeed = null;
   return {
+    requestHeaders() {
+      if (clientSeed === null) {
+        clientSeed = kino2.crypto.decrypt("des-ede3-ecb", {
+          key: kino2.secret("magisKey"), data: CLIENT_META_CIPHERTEXT, padding: "pkcs7"
+        });
+      }
+      const hex = kino2.crypto.randomBytes(16, "hex").split("");
+      hex[12] = "4";
+      hex[16] = "89ab"[parseInt(hex[16], 16) & 3];
+      const traceId = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)]
+        .map(part => part.join("")).join("-");
+      return {
+        "X-Request-Trace": traceId,
+        "X-Client-Meta": kino2.crypto.hash("md5", traceId + clientSeed)
+      };
+    },
     encryptBody(plain3) {
       try {
         const b64 = kino2.crypto.encrypt("des-ede3-ecb", {
@@ -73,17 +90,20 @@ function makeCrypto(kino2, { onDecode = null } = {}) {
     }
   };
 }
-var hosts = ["osuhk.m3x8o50te.com", "oogoy.f30c96w8.com"];
+var hosts = ["fuxok.nguvmqhpk.com", "mptec.dhkrxuzcy.com"];
 var APP_ID = "com.android.msandroid";
-var APK_VERSION = "49902";
-var PORTAL_CODE = "masnew";
+var CLIENT_META_CIPHERTEXT = "p1dfai0pRX+vtZos8omatm5pbt9aDCA47wvSGInW+lEfTemVH4UvXg==";
+var APK_VERSION = "49920";
+var PORTAL_CODE = "";
+var PROVIDER_STORAGE = "mihogar4351";
+var REGISTERED_ACCOUNT_KEY = "xp9:" + PROVIDER_STORAGE + ":registeredAccount";
 var SPKG_VER = "2025-08-07 05:40:11_36_16_";
-var APK_VER_HEADER = "43404";
+var APK_VER_HEADER = "49920";
 var USER_AGENT = "okhttp/3.12.12";
 var UA_CDN = "Ranger/4.9.4-17294ac0";
 var LIVE_USER_AGENT = "Ranger/4.9.4-17294ac0";
 var LIVE_APP = "com.android.msandroid";
-var LIVE_APP_VERSION = "49902";
+var LIVE_APP_VERSION = "49920";
 var LIVE_X_BUFFER = "0";
 var CONTENT_TYPE = "application/json;charset=utf-8";
 var RATE_LIMIT_MS = 400;
@@ -449,10 +469,11 @@ var CALL_BUDGET_MS = {
 };
 var BUDGET_MARGIN_MS = 2e3;
 var callDeadline = (clock2, budgetMs) => clock2.now() + budgetMs - BUDGET_MARGIN_MS;
-var viewOpts = ({ userId, userToken, sn, deadline }) => ({
+var viewOpts = ({ userId, userToken, portalCode, sn, deadline }) => ({
   baseFields: true,
   userId,
   userToken,
+  ...typeof portalCode === "string" ? { portalCode } : {},
   ...typeof sn === "string" && sn !== "" ? { sn } : {},
   ...typeof deadline === "number" ? { deadline } : {}
 });
@@ -525,14 +546,16 @@ function makePortal({ kino: kino2, crypto, config, clock: clock2, snProvider, mo
     return [preferredHost, ...hosts2.filter((h) => h !== preferredHost)];
   };
   let slotTail = Promise.resolve();
-  function waitTurn() {
+  function waitTurn(deadline) {
     const run = slotTail.then(async () => {
       const now = clock2.now();
-      if (lastCallMs !== null) {
-        const wait = Math.min(MAX_SLEEP_MS, Math.ceil(RATE_LIMIT_MS - (now - lastCallMs)));
-        if (wait > 0) await kino2.sleep(wait);
-      }
-      lastCallMs = clock2.now();
+      const wait = lastCallMs === null ? 0 : Math.max(0, Math.min(MAX_SLEEP_MS, Math.ceil(RATE_LIMIT_MS - (now - lastCallMs))));
+      if (Number.isFinite(deadline) && now + wait >= deadline) return false;
+      if (wait > 0) await kino2.sleep(wait);
+      const readyAt = clock2.now();
+      if (Number.isFinite(deadline) && readyAt >= deadline) return false;
+      lastCallMs = readyAt;
+      return true;
     });
     slotTail = run.then(() => {
     }, () => {
@@ -543,18 +566,18 @@ function makePortal({ kino: kino2, crypto, config, clock: clock2, snProvider, mo
     return {
       ...DEVICE_FIXED,
       apkVersion: config.apkVersion,
-      sysVersion: SPKG_VER,
+      sysVersion: config.spkgVer ?? SPKG_VER,
       appId: config.appId,
       sn: sn ?? snProvider()
     };
   }
   async function call(path, bean = {}, opts = {}) {
-    const { baseFields = true, userId = "", userToken = "", sn = null, timeoutMs, deadline, onFetchMs, method = "POST", encrypt = true, query = null } = opts;
+    const { baseFields = true, userId = "", userToken = "", portalCode, sn = null, timeoutMs, deadline, onFetchMs, method = "POST", encrypt = true, query = null } = opts;
     const requested = Math.trunc(Number(timeoutMs));
     const perRequest = Number.isFinite(requested) && requested > 0 ? Math.min(requested, MAX_REQUEST_MS) : REQUEST_TIMEOUT_MS;
     const tp = tracePath(path);
     const body = {
-      ...baseFields ? { portalCode: PORTAL_CODE, userId, userToken } : {},
+      ...baseFields ? { portalCode: portalCode ?? config.portalCode ?? PORTAL_CODE, userId, userToken } : {},
       ...bean,
       ...deviceDict(sn)
     };
@@ -577,24 +600,21 @@ function makePortal({ kino: kino2, crypto, config, clock: clock2, snProvider, mo
     const pathWithQuery = queryTail ? `${path}${path.includes("?") ? "&" : "?"}${queryTail}` : path;
     const headers = {
       apk: config.appId,
-      apkVer: APK_VER_HEADER,
-      spkgVer: SPKG_VER,
+      apkVer: config.apkVerHeader ?? APK_VER_HEADER,
+      spkgVer: config.spkgVer ?? SPKG_VER,
       "User-Agent": USER_AGENT,
       "Content-Type": CONTENT_TYPE
     };
     if (!sendEncrypted) headers.needEncrypt = "false";
-    const outOfTime = () => typeof deadline === "number" && Math.floor(deadline - clock2.now()) < 1;
-    if (outOfTime()) {
+    if (!await waitTurn(deadline)) {
       trace(kino2, "portal", "deadline", { path: tp });
       throw kino2.error("unavailable", CONTACT_FAILED);
     }
-    await waitTurn();
-    let lastError = null;
     const order = hostOrder();
     for (let i = 0; i < order.length; i++) {
       const host = order[i];
       let requestMs = perRequest;
-      if (typeof deadline === "number") {
+      if (Number.isFinite(deadline)) {
         const left = Math.floor(deadline - clock2.now());
         if (left < 1) {
           trace(kino2, "portal", "deadline", { path: tp, i });
@@ -603,14 +623,12 @@ function makePortal({ kino: kino2, crypto, config, clock: clock2, snProvider, mo
         const remaining = order.length - i;
         requestMs = Math.min(perRequest, remaining > 1 ? Math.ceil(left / remaining) : left);
       }
-      let answer;
-      let stage = "fetch";
-      let res = null, bodyText = null;
+      let res;
       try {
         const sentAt = clock2.now();
         res = await kino2.fetch(`https://${host}/api/portalCore/${pathWithQuery}`, {
           method: httpMethod,
-          headers,
+          headers: { ...headers, ...typeof crypto.requestHeaders === "function" ? crypto.requestHeaders() : {} },
           ...wire !== null ? { body: wire } : {},
           cookies: false,
           timeoutMs: requestMs
@@ -621,44 +639,58 @@ function makePortal({ kino: kino2, crypto, config, clock: clock2, snProvider, mo
           } catch (_) {
           }
         }
-        stage = "body";
+      } catch (error) {
+        trace(kino2, "portal", "host_fail", { path: tp, i, why: errCode(error) });
+        continue;
+      }
+      const status = res?.status;
+      const httpError = res?.ok === false || (Number.isInteger(status) && (status < 200 || status >= 300));
+      if (httpError && (status === 408 || status === 429 || (status >= 500 && status < 600))) {
+        trace(kino2, "portal", "host_fail", { path: tp, i, status });
+        continue;
+      }
+      let answer, data;
+      let stage = "body";
+      let bodyText = null;
+      try {
         bodyText = res.text();
         answer = JSON.parse(bodyText);
         if (!isObject(answer)) throw new Error("respuesta del portal no es un objeto");
-        if (i > 0) trace(kino2, "portal", "failover", { path: tp, to: i });
-        remember(host);
         const rc = answer.returnCode;
         const code = rc === void 0 || rc === null ? "" : String(rc);
         if (code !== "" && code !== "0") {
           const em = answer.errorMessage;
-          answer = { portalFailure: new PortalError(code, typeof em === "string" && em.trim() ? em : "") };
-        } else if (typeof answer.data === "string" && answer.data !== "") {
-          stage = "data";
-          const plain3 = sendEncrypted ? crypto.decryptBlob(answer.data) : answer.data;
-          stage = "inner";
-          const inner = JSON.parse(plain3);
-          if (!isObject(inner)) throw new Error("datos del portal no son un objeto");
-          answer = { ok: inner };
-        } else if (isObject(answer.data)) {
-          answer = { ok: answer.data };
-        } else if (answer.data === void 0 || answer.data === null || answer.data === "") {
-          answer = { ok: answer };
-        } else {
-          stage = "data";
-          throw new Error("datos del portal de un tipo inesperado");
+          throw new PortalError(code, typeof em === "string" && em.trim() ? em : "");
         }
-      } catch (e) {
-        lastError = e;
-        if (stage === "fetch") trace(kino2, "portal", "host_fail", { path: tp, i, why: errCode(e) });
-        else decryptFail(path, i, stage, res, bodyText, answer, e);
-        continue;
+        if (!httpError) {
+          stage = "data";
+          data = answer.data == null || answer.data === "" ? answer : answer.data;
+          if (typeof data === "string") {
+            const plain3 = sendEncrypted ? crypto.decryptBlob(data) : data;
+            stage = "inner";
+            data = JSON.parse(plain3);
+          }
+          if (!isObject(data)) throw new Error("datos del portal de un tipo inesperado");
+        }
+      } catch (error) {
+        if (error instanceof PortalError) {
+          trace(kino2, "portal", "rc", { path: tp, code: error.code });
+          throw error;
+        }
+        if (!httpError) {
+          decryptFail(path, i, stage, res, bodyText, answer, error);
+          continue;
+        }
+      }
+      if (httpError) {
+        trace(kino2, "portal", "http_refused", { path: tp, i, status });
+        if (status === 401) throw kino2.error("auth_required", ACCOUNT_NEEDED);
+        throw kino2.error("unavailable", CONTACT_FAILED);
       }
       decryptFails.delete(path);
-      if (answer.portalFailure) {
-        trace(kino2, "portal", "rc", { path: tp, code: answer.portalFailure.code });
-        throw answer.portalFailure;
-      }
-      return answer.ok;
+      if (i > 0) trace(kino2, "portal", "failover", { path: tp, to: i });
+      remember(host);
+      return data;
     }
     if (order.length > 0) trace(kino2, "portal", "all_fail", { path: tp, n: order.length });
     throw kino2.error("unavailable", order.length === 0 ? "sin hosts configurados" : CONTACT_FAILED);
@@ -738,11 +770,11 @@ function accountData(config, rootStorage = null) {
   if (own.email || own.password) return own;
   const email = String(config.get("regEmail") || "").trim();
   const password = String(config.get("regPassword") || "");
-  if (email && password && rootStorage && rootStorage.get("xp9:registeredAccount") === email.toLowerCase()) return { email, password };
+  if (email && password && rootStorage && rootStorage.get(REGISTERED_ACCOUNT_KEY) === email.toLowerCase()) return { email, password };
   return own;
 }
 function accountStorage(host, email) {
-  const prefix = "xp9:" + host.crypto.hash("sha256", email.toLowerCase()).slice(0, 20) + ":";
+  const prefix = "xp9:" + PROVIDER_STORAGE + ":" + host.crypto.hash("sha256", email.toLowerCase()).slice(0, 20) + ":";
   const store = host.storage;
   return Object.create(host, { accountRootStorage: { value: host.accountRootStorage || host.storage }, storage: { value: {
     get: (key) => store.get(prefix + key),
@@ -763,9 +795,9 @@ function makeSession({ kino: kino2, portal, clock: clock2 }) {
   function readSession() {
     const saved = readJson(ACCOUNT_SESSION);
     if (saved && typeof saved.userToken === "string" && typeof saved.acct === "string" && asText(saved.generation) === generation()) {
-      return { userId: asText(saved.userId), userToken: saved.userToken, sn: asText(saved.sn), acct: saved.acct, generation: asText(saved.generation) };
+      return { userId: asText(saved.userId), userToken: saved.userToken, portalCode: asText(saved.portalCode), sn: asText(saved.sn), acct: saved.acct, generation: asText(saved.generation) };
     }
-    return { userId: "", userToken: "", sn: "", acct: "", generation: generation() };
+    return { userId: "", userToken: "", portalCode: "", sn: "", acct: "", generation: generation() };
   }
   const accountKey = (email, password) => kino2.crypto.hash("sha256", JSON.stringify([email, password]));
   const keyOf = ({ email, password }) => accountKey(email, password);
@@ -781,7 +813,8 @@ function makeSession({ kino: kino2, portal, clock: clock2 }) {
     if (!answer || typeof answer.userToken !== "string" || !answer.userToken.trim()) {
       throw new PortalError(acct === ANONYMOUS_ACCOUNT ? "active_sin_token" : "login_sin_token", "El proveedor no devolvió una sesión válida");
     }
-    kino2.storage.set(ACCOUNT_SESSION, JSON.stringify({ userId: asText(answer.userId), userToken: answer.userToken, sn, acct, generation: started }));
+    const portalCode = asText(objects(answer.portalCodeList)[0]?.portalCode).trim();
+    kino2.storage.set(ACCOUNT_SESSION, JSON.stringify({ userId: asText(answer.userId), userToken: answer.userToken, portalCode, sn, acct, generation: started }));
     assertUnchanged(started);
     failed = null;
     kino2.storage.remove(SESSION_FAILURE);
@@ -920,7 +953,7 @@ function makeSession({ kino: kino2, portal, clock: clock2 }) {
     const own = original.acct !== ANONYMOUS_ACCOUNT;
     const request = async (state) => {
       assertCurrent(original.acct, started);
-      const result = await read({ userId: state.userId, userToken: state.userToken, sn: state.sn || null, deadline: bounds.deadline });
+      const result = await read({ userId: state.userId, userToken: state.userToken, portalCode: state.portalCode, sn: state.sn || null, deadline: bounds.deadline });
       assertCurrent(original.acct, started);
       if (!isSignedIn()) throw authError();
       return result;
@@ -929,7 +962,7 @@ function makeSession({ kino: kino2, portal, clock: clock2 }) {
     catch (err) {
       assertCurrent(original.acct, started);
       if (!(err instanceof PortalError)) throw err;
-      if (!SESSION_DEAD_CODES.has(err.code) && err.code !== "portal200001") throw surface(err, own);
+      if (!SESSION_DEAD_CODES.has(err.code)) throw surface(err, own);
     }
     const renewed = await lock(async () => {
       assertCurrent(original.acct, started);
@@ -2702,8 +2735,13 @@ function makeLiveTiles({ kino: kino2, live: live2, clock: clock2 }) {
   }
   return { tiles, browse: browse2 };
 }
-var ROOT_CODES = { peliculas: "masnew_movies", series: "masnew_series", anime: "masnew_anime", infantil: "masnew_kids" };
-var ADULT_ROOT_CODE = "masnew_adult";
+var ROOT_CODES = { peliculas: "movies", series: "series", anime: "anime", infantil: "kids" };
+function portalColumn(portalCode, suffix) {
+  if (typeof portalCode !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(portalCode)) {
+    throw kino.error("unavailable", "El proveedor no devolvió un código de catálogo válido.");
+  }
+  return portalCode + "_" + suffix;
+}
 var ADULT_REF = "magis_adultos";
 var ROWS_FRESH_MS = 2 * 36e5;
 var SNAPSHOT_TTL_MS = 14 * 24 * 36e5;
@@ -2892,7 +2930,7 @@ function makeCatalog({ kino: kino2, portal, session, clock: clock2, tmdb = null,
     try {
       const response = await session.withValidSession((v) => portal.call(
         "getNextColumns",
-        { columnCode: ROOT_CODES[root], pageNum: 1, pageSize: TREE_PAGE_SIZE, version: "" },
+        { columnCode: portalColumn(v.portalCode, ROOT_CODES[root]), pageNum: 1, pageSize: TREE_PAGE_SIZE, version: "" },
         { ...viewOpts(v), onFetchMs: noteFetchMs }
       ), { deadline });
       const sections = parseTree(response);
@@ -3055,7 +3093,7 @@ function makeCatalog({ kino: kino2, portal, session, clock: clock2, tmdb = null,
     await session.ensure({ deadline });
     const response = await session.withValidSession((v) => portal.call(
       "getNextColumns",
-      { columnCode: ADULT_ROOT_CODE, pageNum: 1, pageSize: TREE_PAGE_SIZE, version: "" },
+      { columnCode: portalColumn(v.portalCode, "adult"), pageNum: 1, pageSize: TREE_PAGE_SIZE, version: "" },
       viewOpts(v)
     ), { deadline });
     const seen = /* @__PURE__ */ new Set();
@@ -3432,7 +3470,7 @@ function makeTmdb({ kino: kino2, clock: clock2 = null }) {
 var SLB_DEFAULT_TTL_S = 300;
 var FOLLOW_UP_RESERVE_MS = 3e3;
 var AUTH_MARGIN_S = 300;
-var EXPIRED = /expired=(\d+)/;
+var EXPIRED = /(?:^|[?&])expired=(\d+)(?:&|$)/;
 var MAX_SUBTITLES = 30;
 var MAX_ALTERNATIVES = 8;
 var RETRY_COPIES = 3;
@@ -3440,7 +3478,7 @@ var RETRY_COPIES_SELF_RETRYING = 1;
 var SELF_RETRYING_KINO = [0, 9, 54];
 var APP_VERSION = /^(\d+)\.(\d+)\.(\d+)/;
 var MAX_LABEL_CHARS = 48;
-var EXPIRES_MIN_S = 30;
+var EXPIRES_MIN_S = 1;
 var EXPIRES_MAX_S = 86400;
 var INT7 = /^[+-]?\d+$/;
 function retryCopiesFor(kino2) {
@@ -3475,7 +3513,13 @@ function portalDurationMs(raw) {
   if (parts.length > 3 || parts.some((p) => !DIGITS.test(p))) return 0;
   return parts.reduce((acc, p) => acc * 60 + Number(p), 0) * 1e3;
 }
-var mediaScore = (m) => (optStringStrict(m.encodeFormat).toLowerCase() === "h264" ? 0 : 2) + (optStringStrict(m.videoFormat).toLowerCase() === "mp4" ? 0 : 1);
+function vodContainer(track) {
+  const format = optStringStrict(track.videoFormat).trim().toLowerCase();
+  if (format === "ts") return "ts";
+  if (format === "mp4" || !format) return "mp4";
+  return "";
+}
+var mediaScore = (m) => (codecName(m) === "H.264" ? 0 : 2) + (vodContainer(m) === "mp4" ? 0 : 1);
 function selectPlaybackEpisode(play, chapter) {
   const rows = objects(play?.episodeList);
   if (!chapter) return rows[0];
@@ -3532,10 +3576,12 @@ function vodProviderTier(quality) {
   if (/^[1-9][0-9]{2,3}p$/i.test(tier)) return tier.toLowerCase();
   return /^(sd|hd|fhd|full hd|uhd|4k|8k)$/i.test(tier) ? tier.toUpperCase() : "";
 }
-var CODEC_NAMES = { h264: "H.264", avc: "H.264", h265: "H.265", hevc: "H.265", av1: "AV1", vp9: "VP9" };
+var CODEC_NAMES = { h264: "H.264", "h.264": "H.264", avc: "H.264", avc1: "H.264", h265: "H.265", "h.265": "H.265", hevc: "H.265", av1: "AV1", vp9: "VP9" };
 var codecName = (m) => {
   const raw = optStringStrict(m.encodeFormat).trim();
-  return CODEC_NAMES[raw.toLowerCase()] ?? raw.toUpperCase();
+  const name = raw.toLowerCase();
+  if (/^avc1\.[0-9a-f]{6}$/.test(name)) return "H.264";
+  return Object.hasOwn(CODEC_NAMES, name) ? CODEC_NAMES[name] : raw.toUpperCase();
 };
 var VOD_AUDIO_CODES = {
   ar: "AR",
@@ -3621,11 +3667,19 @@ function vodCopyLabel(first, metadata) {
 function expiresInSeconds(auth, nowMs) {
   const m = EXPIRED.exec(typeof auth === "string" ? auth : "");
   if (!m) return null;
-  const left = Number(m[1]) - Math.floor(nowMs / 1e3) - AUTH_MARGIN_S;
+  const left = Number(m[1]) - Math.floor(nowMs / 1e3);
   if (!Number.isFinite(left)) return null;
-  return Math.min(EXPIRES_MAX_S, Math.max(EXPIRES_MIN_S, left));
+  if (left <= 0) return 0;
+  return Math.min(EXPIRES_MAX_S, Math.max(EXPIRES_MIN_S, left - Math.min(AUTH_MARGIN_S, Math.ceil(left / 2))));
 }
-var licenseOf = (m) => optStringStrict(objects(m.licenseList)[0]?.license);
+function licenseOf(track, tag) {
+  const entries = objects(track.licenseList);
+  const matched = entries.find(entry => optStringStrict(entry.tag) === tag && notBlank(optStringStrict(entry.license)));
+  if (matched) return optStringStrict(matched.license);
+  // Older responses can omit the tag when there is only one license.
+  if (entries.length === 1 && !notBlank(optStringStrict(entries[0].tag))) return optStringStrict(entries[0].license);
+  return "";
+}
 function readSubtitles(episode) {
   const tracks = /* @__PURE__ */ new Map();
   const zuperTracks = !!globalThis.zuper && globalThis.zuper === globalThis.kino;
@@ -3661,11 +3715,12 @@ function vodCdns(slb) {
     if (optStringStrict(cdn.tag) !== "vod") continue;
     for (const u of objects(cdn.url_list)) {
       const url = optStringStrict(u.url);
-      if ((isCfl(url) || optStringStrict(u.sign_type) === "cfl") && optStringStrict(u.tag) === "free") {
+      const tag = optStringStrict(u.tag);
+      if (notBlank(url) && (isCfl(url) || optStringStrict(u.sign_type) === "cfl") && tag === "free") {
         const bases = [withScheme(optStringStrict(cdn.main_addr))];
         const spare = optStringStrict(cdn.spared_addr);
         if (notBlank(spare) && !bases.includes(withScheme(spare.trim()))) bases.push(withScheme(spare.trim()));
-        out.push({ bases, auth: url });
+        out.push({ bases, auth: url, tag });
         break;
       }
     }
@@ -3683,10 +3738,11 @@ function slbLifetime(slb, nowMs) {
   const cdn = vodCdn(slb);
   if (!cdn) return 0;
   const m = EXPIRED.exec(cdn.auth);
-  if (!m) return declared;
-  return Math.min(declared, Number(m[1]) - Math.floor(nowMs / 1e3) - AUTH_MARGIN_S);
+  const renewAfter = Math.max(1, Math.floor(declared / 2));
+  if (!m) return Math.min(EXPIRES_MAX_S, renewAfter);
+  return Math.min(renewAfter, expiresInSeconds(cdn.auth, nowMs));
 }
-var slbBean = (apkVersion, liveCodes = ["masnew_live"]) => ({
+var slbBean = (apkVersion, liveCodes) => ({
   hasPay: "0",
   userIdentity: "1",
   type: "merge",
@@ -3702,11 +3758,11 @@ function makeResolve({ kino: kino2, portal, session, clock: clock2, config, port
   const unavailable = (text3) => kino2.error("unavailable", text3);
   let slbCache = null;
   const slbFor = async (v) => {
-    if (slbCache && slbCache.token === v.userToken && clock2.now() < slbCache.expiresMs) return slbCache.slb;
-    const answer = await portal.call("v15/getSlbInfo", slbBean(config.apkVersion), viewOpts(v));
+    if (slbCache && slbCache.token === v.userToken && slbCache.portalCode === v.portalCode && clock2.now() < slbCache.expiresMs) return slbCache.slb;
+    const answer = await portal.call("v15/getSlbInfo", slbBean(config.apkVersion, [portalColumn(v.portalCode, "live")]), viewOpts(v));
     const fresh = isObject(answer) ? answer : {};
     const ttl = slbLifetime(fresh, clock2.now());
-    slbCache = ttl > 0 ? { slb: fresh, token: v.userToken, expiresMs: clock2.now() + ttl * 1e3 } : null;
+    slbCache = ttl > 0 ? { slb: fresh, token: v.userToken, portalCode: v.portalCode, expiresMs: clock2.now() + ttl * 1e3 } : null;
     return fresh;
   };
   async function chapterFrom(magis, deadline) {
@@ -3727,34 +3783,34 @@ function makeResolve({ kino: kino2, portal, session, clock: clock2, config, port
       );
     }, { deadline: deadline - FOLLOW_UP_RESERVE_MS });
     const episode = selectPlaybackEpisode(play, chapter2);
-    const tracks = rankedMedia(episode);
-    const best = tracks[0];
-    if (!best) throw unavailable("Xuper devolvió sin media reproducible");
-    const license = licenseOf(best);
-    if (!notBlank(license)) throw unavailable("Xuper devolvió sin licenseList");
-    const cdns = vodCdns(await session.withValidSession(slbFor, { deadline }));
+    const tracks = rankedMedia(episode).filter(track => vodContainer(track));
+    if (tracks.length === 0) throw unavailable("Xuper devolvió sin media reproducible");
+    const cdns = vodCdns(await session.withValidSession(slbFor, { deadline }))
+      .filter(cdn => expiresInSeconds(cdn.auth, clock2.now()) !== 0);
     if (cdns.length === 0) throw unavailable("Xuper no expuso CDN de vod con token libre");
-    const copies = [];
+    const primaryCopies = [];
+    const backupCopies = [];
     const seen = /* @__PURE__ */ new Set();
-    const seenTracks = /* @__PURE__ */ new Set();
     const prefixes = /* @__PURE__ */ new Set();
+    let bestTrack;
     for (const track of tracks) {
       const id = optStringStrict(track.contentId);
-      const trackLicense = track === best ? license : licenseOf(track);
-      if (track !== best && (!notBlank(id) || !notBlank(trackLicense) || seenTracks.has(id))) continue;
-      seenTracks.add(id);
+      const ext = vodContainer(track);
+      const trackNumber = primaryCopies.length + 1;
       let prefix = vodTrackPrefix(track, kino2);
-      if (!prefix && track !== best) prefix = say(kino2, "versionN", { n: seenTracks.size });
-      if (prefixes.has(prefix)) prefix += ` (${seenTracks.size})`;
-      prefixes.add(prefix);
-      const ext = optStringStrict(track.videoFormat).toLowerCase() === "ts" ? "ts" : "mp4";
+      if (!prefix && bestTrack) prefix = say(kino2, "versionN", { n: trackNumber });
+      if (prefixes.has(prefix)) prefix += ` (${trackNumber})`;
+      let hasCopy = false;
       for (const [ci, cdn] of cdns.entries()) {
+        const trackLicense = licenseOf(track, cdn.tag);
+        if (!notBlank(trackLicense)) continue;
         for (const [bi, base] of cdn.bases.entries()) {
           const url = `${base}/vod/${id}_media.${ext}`;
           if (seen.has(url)) continue;
           seen.add(url);
           const server = `${say(kino2, "server", { n: ci + 1 })}${bi > 0 ? ` · ${say(kino2, "backup")}` : ""}`;
-          copies.push({
+          const destination = hasCopy ? backupCopies : primaryCopies;
+          destination.push({
             url,
             label: vodCopyLabel(server, prefix),
             mime: ext === "mp4" ? "video/mp4" : "video/mp2t",
@@ -3767,9 +3823,17 @@ function makeResolve({ kino: kino2, portal, session, clock: clock2, config, port
               "App-Version": config.apkVersion
             }
           });
+          hasCopy = true;
         }
       }
+      if (hasCopy) {
+        if (!bestTrack) bestTrack = track;
+        prefixes.add(prefix);
+      }
     }
+    if (!bestTrack) throw unavailable("Xuper devolvió sin una licencia compatible para la reproducción");
+    // Reserve the first slots for different media before spending them on duplicate mirrors.
+    const copies = [...primaryCopies, ...backupCopies].slice(0, MAX_ALTERNATIVES + 1);
     const bestCopy = copies[0];
     const retryCopies = retryCopiesFor(kino2);
     for (let n = 1; bestCopy && n <= retryCopies && copies.length <= MAX_ALTERNATIVES; n++) {
@@ -3781,13 +3845,13 @@ function makeResolve({ kino: kino2, portal, session, clock: clock2, config, port
     }
     const [first, ...others] = copies;
     const alternatives = others.slice(0, MAX_ALTERNATIVES);
-    if (alternatives.length > 0) trace(kino2, "resolve", "alts", { n: alternatives.length, tracks: seenTracks.size, cdns: cdns.length });
+    if (alternatives.length > 0) trace(kino2, "resolve", "alts", { n: alternatives.length, tracks: primaryCopies.length, cdns: cdns.length });
     const expires = expiresInSeconds(first.headers["Content-Auth"], clock2.now());
     return {
       ...first,
       subtitles: readSubtitles(episode),
       // A chapter's own declared duration wins (the portal sends it empty for most series).
-      durationMs: chapter2 ? portalDurationMs(chapter2.duration) : portalDurationMs(best.duration),
+      durationMs: chapter2 ? portalDurationMs(chapter2.duration) : portalDurationMs(bestTrack.duration),
       ...expires !== null ? { expiresInSeconds: expires } : {},
       ...alternatives.length > 0 ? { alternatives } : {}
     };
@@ -3886,7 +3950,6 @@ function makeCountryRow({ kino: kino2, live: live2 }) {
     }
   };
 }
-var LIVE_ROOT = "masnew_live";
 var CATEGORIES_PAGE_SIZE = 200;
 var LIST_PAGE_SIZE = 250;
 var LIST_MAX_PAGES = 20;
@@ -3981,10 +4044,10 @@ function makeLiveCatalog({ kino: kino2, portal, session, clock: clock2 }) {
     let response;
     try {
       await session.ensure({ deadline });
-      response = await session.withValidSession(({ userId, userToken }) => portal.call(
+      response = await session.withValidSession((v) => portal.call(
         "getNextColumns",
-        { columnCode: LIVE_ROOT, pageNum: 1, pageSize: CATEGORIES_PAGE_SIZE, version: "" },
-        { baseFields: true, userId, userToken, deadline }
+        { columnCode: portalColumn(v.portalCode, "live"), pageNum: 1, pageSize: CATEGORIES_PAGE_SIZE, version: "" },
+        { ...viewOpts(v), deadline }
       ), { deadline });
     } catch (e) {
       throw surface(e);
@@ -4080,10 +4143,10 @@ function makeLiveCatalog({ kino: kino2, portal, session, clock: clock2 }) {
   }
   async function fetchPage(columnId, page, deadline, pageSize = LIST_PAGE_SIZE) {
     await session.ensure({ deadline });
-    const response = await session.withValidSession(({ userId, userToken }) => portal.call(
+    const response = await session.withValidSession((v) => portal.call(
       "v6/getLiveData",
       { columnId: Number(columnId), pageNum: page, pageSize, dataVersion: "", expireTimeStr: "" },
-      { baseFields: true, userId, userToken, deadline }
+      { ...viewOpts(v), deadline }
     ), { deadline });
     return isObject(response) && Array.isArray(response.channelList) ? response.channelList : [];
   }
@@ -4574,11 +4637,13 @@ function liveCdns(slb) {
   }
   return out;
 }
-function expiresOf(slb) {
+function expiresOf(slb, nowMs, auth) {
   const text3 = optStringStrict(isObject(slb) ? slb.invalidTime : "");
   const n = INT8.test(text3) ? Number(text3) : NaN;
   const ttl = n > 0 ? n : DEFAULT_TTL_S;
-  return Math.min(MAX_EXPIRES_S, Math.max(MIN_EXPIRES_S, ttl));
+  const refresh = Math.min(MAX_EXPIRES_S, Math.max(MIN_EXPIRES_S, Math.floor(ttl / 2)));
+  const tokenLifetime = expiresInSeconds(auth, nowMs);
+  return tokenLifetime === null ? refresh : Math.min(refresh, tokenLifetime);
 }
 function makeLive({ kino: kino2, portal, session, clock: clock2, config }) {
   const unavailable = (text3) => kino2.error("unavailable", text3);
@@ -4595,9 +4660,9 @@ function makeLive({ kino: kino2, portal, session, clock: clock2, config }) {
   async function open(code, deadline) {
     let lastCode = null;
     await session.ensure({ deadline: deadline - SLB_RESERVE_MS });
-    const call = (path, bean, by) => session.withValidSession(async ({ userId, userToken }) => {
+    const call = (path, bean, by) => session.withValidSession(async (v) => {
       try {
-        return await portal.call(path, bean, { baseFields: true, userId, userToken, deadline: by });
+        return await portal.call(path, bean, { ...viewOpts(v), deadline: by });
       } catch (e) {
         lastCode = e instanceof PortalError ? e.code : null;
         throw e;
@@ -4627,7 +4692,7 @@ function makeLive({ kino: kino2, portal, session, clock: clock2, config }) {
     const all = liveCdns(slb);
     if (all.length === 0) throw bad("no_cdn", TEXT.noCdn);
     if (!notBlank(signal.license)) throw bad("no_license", TEXT.noLicense);
-    const withToken = all.filter((d) => tokenOf(d.authBase) !== "");
+    const withToken = all.filter((d) => tokenOf(d.authBase) !== "" && expiresInSeconds(d.authBase, clock2.now()) !== 0);
     if (withToken.length === 0) throw bad("no_token", TEXT.noToken);
     const cdns = withToken.filter((d) => ALTERNATE_HOST.test(d.cflHost));
     if (cdns.length === 0) throw bad("bad_cdn", TEXT.badHost);
@@ -4642,7 +4707,8 @@ function makeLive({ kino: kino2, portal, session, clock: clock2, config }) {
     }
     const playCode = notBlank(signal.playCode) ? signal.playCode : code;
     const primaryIndex = all.indexOf(built.kept[0]);
-    trace(kino2, "live", "open", { cdns: all.length, kept: built.kept.length, primary: primaryIndex, alts: alternates.length, exp: expiresOf(slb) });
+    const expires = expiresOf(slb, clock2.now(), built.kept[0].authBase);
+    trace(kino2, "live", "open", { cdns: all.length, kept: built.kept.length, primary: primaryIndex, alts: alternates.length, exp: expires });
     if (primaryIndex > 0) trace(kino2, "live_cdn", "skip", { primary: primaryIndex, of: all.length });
     return {
       url: `http://${primary}/live/${playCode}.m3u8`,
@@ -4650,7 +4716,7 @@ function makeLive({ kino: kino2, portal, session, clock: clock2, config }) {
       signing: "request",
       signContext: built.context,
       alternateHosts: alternates,
-      expiresInSeconds: expiresOf(slb)
+      expiresInSeconds: expires
     };
   }
   async function resolveLive(code) {
@@ -6412,8 +6478,8 @@ TEXTS = Object.freeze({ ...TEXTS, ...{
   ]
 } });
 // Account and connection settings use the same API 9 actions and the optional native screen kit.
-const ACCOUNT_UI_VERSION = "1.0.1";
-const REGISTRATION_PENDING_KEY = "pendingRegistration";
+const ACCOUNT_UI_VERSION = "1.1.1";
+const REGISTRATION_PENDING_KEY = "pendingRegistration:" + PROVIDER_STORAGE;
 const REGISTRATION_LIFETIME_MS = 30 * 60 * 1000;
 const REGISTRATION_RESEND_MS = 60 * 1000;
 function maskEmail(email) {
@@ -6474,7 +6540,7 @@ function makeRegistration() {
     try {
       await portal.call("v2/validateVerifyCode", { type: "1", email, verifyCode: code, userToken, userId }, opts);
       await portal.call("v2/bindEmail", { email, pwd, type: "1", userId, userToken }, opts);
-      kino.storage.set("xp9:registeredAccount", email.trim().toLowerCase());
+      kino.storage.set(REGISTERED_ACCOUNT_KEY, email.trim().toLowerCase());
       bound = true;
       const answer = await portal.call("v8/login", {
         accountType: "2", userName: email, password: pwd, type: "1", macAddr: FIXED_MAC,
@@ -6559,7 +6625,7 @@ async function registerWith({ email, code, password }) {
 async function action(key) {
   if (key === "logout") {
     await getDeps().session.logout();
-    kino.storage.remove("xp9:registeredAccount");
+    kino.storage.remove(REGISTERED_ACCOUNT_KEY);
     deps = null;
     return { message: say(kino, "signedOutPrivate"), refresh: true, clearSettings: ["email", "password", "regEmail", "regPassword", "verifyCode"] };
   }

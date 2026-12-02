@@ -1,0 +1,16 @@
+Xuper plugin for Kino
+Copyright 2026 xuper-plugin
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+Variante Xuper Propio 2.7.0. Modificaciones locales para el contrato de API 9,
+búsqueda, series, canales, presentación de pistas y privacidad.
+
+Variante XuperPro 1.0.0. Plugin paralelo (id xuper-pro), construido sobre
+XuperPlugin 2.7.4. Mismo portal Xuper. Añade contenido observado en WiwyXuper
+4.34 (deportes/EPG, catch-up y un inicio armado por el servidor).
+
+XuperPro 1.1.0. Migración del protocolo del portal a Mi Hogar TV 2.0 / 4.35.1,
+con código de catálogo de sesión, metadata de cliente y renovación anticipada del SLB.
+
+XuperPro 1.1.1. Corrección de la selección de copias VOD, formato y licencia.
